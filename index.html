@@ -96,7 +96,7 @@ p, h1, h2, h3 { margin: 0; }
 .ready .intro .bi,
 .opened .sec.in .bi { opacity: 1; transform: none; filter: none; }
 
-.off * { animation-play-state: paused !important; }   /* pause off-screen sections */
+.off *, .off *::before, .off *::after { animation-play-state: paused !important; }   /* pause off-screen sections */
 
 
 /* 3. PAGE LAYOUT: a phone-width column centred on the screen -------------- */
@@ -114,7 +114,7 @@ p, h1, h2, h3 { margin: 0; }
   position: absolute; inset: 0; z-index: 1;
   overflow: auto; overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  scroll-behavior: auto;                    /* JS glides the scroll (see initSmoothScroll) */
+  scroll-behavior: auto;                    /* native momentum scrolling */
   overscroll-behavior: contain;
   background: #8f1018;
 }
@@ -211,6 +211,19 @@ p, h1, h2, h3 { margin: 0; }
 .play .dot svg { width: 38%; margin-left: 8%; }
 @keyframes pulse { 50% { transform: scale(1.035); } }
 .tap { margin-top: clamp(12px,2.6svh,26px); font: 500 clamp(11px,2.9cqw,17px) var(--f-caps); letter-spacing: .4em; padding-left: .4em; color: var(--gold-hi); text-shadow: 0 1px 6px rgba(60,0,0,.9); }
+
+
+.skip {                                     /* shown only while the video plays */
+  position: absolute; left: 50%; z-index: 4; transform: translateX(-50%);
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  display: none; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px;
+  border-radius: 999px; cursor: pointer; white-space: nowrap;
+  background: rgba(40,3,6,.62); border: 1px solid rgba(247,228,166,.7);
+  color: var(--gold-hi); font: 600 .8rem var(--f-body); letter-spacing: .08em;
+  box-shadow: 0 6px 18px rgba(0,0,0,.4); -webkit-tap-highlight-color: transparent;
+}
+.intro.playing .skip { display: flex; }
+.skip:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 
 
 /* 5. SAVE THE DATE (scratch the golden sun) ------------------------------- */
@@ -347,13 +360,14 @@ p, h1, h2, h3 { margin: 0; }
 
 
 /* 8. SEVEN PHERAS (vertical scroll slides the cards sideways) ------------- */
-.pheras-runway { position: relative; height: 560%; }   /* extra scroll distance to scrub all 7 cards */
+.pheras-runway { position: relative; height: 380%; }   /* extra scroll distance to scrub all 7 cards */
 .pheras {
   --plum: #241016;  --plum-mid: #381822;  --card: rgba(46,20,29,.78);  --card-on: rgba(66,29,41,.96);
   --line: rgba(214,174,96,.24);  --line-on: rgba(240,194,107,.85);
   --bright: #f2c56b;  --sanskrit: #df9d58;
   --ivory: #fbf6ef;  --ivory-2: rgba(251,246,239,.78);  --ivory-3: rgba(251,246,239,.52);
   position: sticky; top: 0;
+  min-height: 100svh;
   display: flex; flex-direction: column; justify-content: center;
   padding: 36px 0 44px; overflow: hidden; color: var(--ivory);
   background: radial-gradient(ellipse 75% 50% at 50% 18%, var(--plum-mid), var(--plum) 72%);
@@ -393,7 +407,7 @@ p, h1, h2, h3 { margin: 0; }
   position: relative; flex: 0 0 min(360px,84vw);
   display: flex; flex-direction: column; justify-content: space-between;
   padding: 26px 22px; border-radius: 6px; cursor: pointer;
-  background: var(--card); border: 1px solid var(--line); backdrop-filter: blur(8px);
+  background: var(--card); border: 1px solid var(--line);
   transition: transform .38s cubic-bezier(.22,1,.36,1), border-color .35s, background .35s, box-shadow .38s;
 }
 .slide::before {                            /* glowing top edge on the active card */
@@ -419,6 +433,19 @@ p, h1, h2, h3 { margin: 0; }
 .pill  { padding: 5px 11px; border-radius: 999px; cursor: pointer; background: transparent; border: 1px solid rgba(214,174,96,.2); color: var(--ivory-3); font: 500 .68rem var(--f-body); letter-spacing: .08em; transition: all .25s; }
 .pill:hover  { border-color: var(--bright); color: var(--ivory); }
 .pill.active { background: rgba(242,197,107,.16); border-color: var(--bright); color: var(--bright); }
+
+
+@media (max-height: 760px) {
+  .pheras { padding: 20px 0 76px; }
+  .pheras-head, .hud { margin-bottom: 12px; }
+  .pheras-title { font-size: 2rem; }
+  .ring { width: 92px; height: 92px; }
+  .flame span { top: 7px; }
+  .slide { padding: 18px; }
+  .slide-copy { margin-bottom: 12px; font-size: 1rem; line-height: 1.5; }
+  .progress { margin-top: 0; }
+  .pills { display: none; }
+}
 
 
 /* 9. CEREMONIES TIMELINE (cards open like double doors) ------------------- */
@@ -880,6 +907,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
   <section class="intro" id="intro" aria-label="Wedding invitation opening">
     <video class="intro-video" id="introVideo" playsinline preload="metadata" src="wedding/website_video.mp4"></video>
     
+    <button class="skip" id="skipBtn" type="button"><span id="skipText">Skip video</span><span aria-hidden="true">»</span></button>
     <div class="veil"></div>
     <div class="petals" id="petals" aria-hidden="true"></div>
     <div class="top">
@@ -1088,6 +1116,15 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
     }
   }
 
+  function perFrame(fn) {                                 // run at most once per screen refresh
+    let queued = false;
+    return () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; fn(); });
+    };
+  }
+
   function saveFile(href, filename, newTab) {             // trigger a download
     const a = Object.assign(document.createElement('a'), { href, download: filename });
     if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
@@ -1212,6 +1249,15 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
       intro.classList.add('video-ending');
       setTimeout(openWebsite, 220);
     }
+
+    $('#skipBtn').addEventListener('click', () => {      // straight to the details
+      if (opened) return;
+      opened = true;
+      clearTimeout(fallbackTimer);
+      video.pause();
+      col.classList.add('opened');
+      document.dispatchEvent(new Event('introskipped'));
+    });
 
     video.addEventListener('timeupdate', () => {
       if (!started || ending || opened || !(video.duration > 0)) return;
@@ -1378,15 +1424,18 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
       }
       return total ? cleared / total : 0;
     }
-    function reveal() {                                                           // show the date + confetti
+    function reveal(celebrate = true) {                                           // show the date + confetti
       if (revealed) return;
       revealed = true;
+      scroller.removeEventListener('wheel', blockWheel);
+      scroller.removeEventListener('touchmove', blockTouch);
       scroller.classList.remove('scratch-locked');
       prompt.classList.remove('show');
       s1.classList.add('done');
       scratch.style.opacity = '0';  scratch.style.pointerEvents = 'none';
-      confetti();
+      if (celebrate) confetti();
     }
+    document.addEventListener('introskipped', () => reveal(false));   // skipped video: no scratch needed
     function release() {
       if (!drawing) return;
       drawing = false;
@@ -1421,13 +1470,15 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
     }
     const locked = () => !revealed && col.classList.contains('opened');
 
-    scroller.addEventListener('wheel', e => { if (locked()) { e.preventDefault(); nudgeToScratch(); } }, { passive: false });
+    function blockWheel(e) { if (locked()) { e.preventDefault(); nudgeToScratch(); } }
+    scroller.addEventListener('wheel', blockWheel, { passive: false });
 
     let touchStartY = 0;
     scroller.addEventListener('touchstart', e => { if (e.touches.length) touchStartY = e.touches[0].clientY; }, { passive: true });
-    scroller.addEventListener('touchmove', e => {
+    function blockTouch(e) {
       if (locked() && e.touches.length && Math.abs(touchStartY - e.touches[0].clientY) > 8) { e.preventDefault(); nudgeToScratch(); }
-    }, { passive: false });
+    }
+    scroller.addEventListener('touchmove', blockTouch, { passive: false });
 
     addEventListener('keydown', e => {
       if (locked() && ['ArrowDown', 'PageDown', ' '].includes(e.key) && document.activeElement !== scratch) {
@@ -1479,12 +1530,12 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
      7. SCROLL REVEAL: fade sections in, pause animations when off-screen
      ======================================================================== */
   function initScrollReveal() {
-    const sections = $$('.sec');
+    const sections = $$('.sec, .bride-groom, .ritual-timeline-section');
     if (!('IntersectionObserver' in window)) { sections.forEach(s => s.classList.add('in')); return; }
     const io = new IntersectionObserver(entries => entries.forEach(e => {
       e.target.classList.toggle('off', !e.isIntersecting);
-      if (e.isIntersecting) e.target.classList.add('in');
-    }), { root: scroller, threshold: .18 });
+      if (e.intersectionRatio >= .18 || e.intersectionRect.height >= scroller.clientHeight * .18) e.target.classList.add('in');
+    }), { root: scroller, threshold: [0, .18] });
     sections.forEach(s => io.observe(s));
   }
 
@@ -1630,7 +1681,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
       if (e.key === 'ArrowRight') goTo(current + 1);
     });
 
-    scroller.addEventListener('scroll', syncOnScroll, { passive: true });
+    scroller.addEventListener('scroll', perFrame(syncOnScroll), { passive: true });
     addEventListener('resize', syncOnScroll);
     updateUI(0, false);
     requestAnimationFrame(syncOnScroll);
@@ -1735,7 +1786,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
         path.style.strokeDashoffset = len * (1 - progress);
       });
     }
-    scroller.addEventListener('scroll', updateTrails, { passive: true });
+    scroller.addEventListener('scroll', perFrame(updateTrails), { passive: true });
     updateTrails();
 
     /* "Close & Replay Doors" button */
@@ -1770,106 +1821,15 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
 
 
   /* ========================================================================
-     SMOOTH SCROLL: slow, eased, premium feel. Slower inside the Pheras and
-     the ceremony cards, a bit faster elsewhere. Tune the numbers in SPEED.
+     SCROLLING: the phone's / browser's own scrolling is used (smoothest).
+     Only the drawer's "Jump to details" link needs help.
      ======================================================================== */
-  function initSmoothScroll() {
-    const SPEED = {
-      base:      0.55,   // normal sections (1 = browser default)
-      pheras:    0.30,   // seven vows: very slow
-      ceremonies:0.38,   // ceremony cards: slow
-      ease:      0.085,  // glide: smaller = floatier
-      maxStep:   110,    // max px moved by one wheel tick before the multiplier
-      touch:     0.95,   // finger drag feel (phones)
-      snapIdleMs:140     // pause before cards settle to centre
-    };
-    const runway = $('#pherasRunway'), cer = $('.ritual-timeline-section');
-    let target = scroller.scrollTop, current = target, raf = 0, snapTimer = 0, selfSet = false;
-    const maxScroll = () => scroller.scrollHeight - scroller.clientHeight;
-    const clamp = v => Math.max(0, Math.min(maxScroll(), v));
-    const locked = () => scroller.classList.contains('scratch-locked') || !col.classList.contains('opened');
-
-    function speedAt(y) {
-      const mid = y + scroller.clientHeight / 2;
-      if (mid >= runway.offsetTop && mid <= runway.offsetTop + runway.offsetHeight) return SPEED.pheras;
-      if (mid >= cer.offsetTop - 120 && mid <= cer.offsetTop + cer.offsetHeight) return SPEED.ceremonies;
-      return SPEED.base;
-    }
-    function loop() {
-      current += (target - current) * SPEED.ease;
-      if (Math.abs(target - current) < .4) current = target;
-      selfSet = true; scroller.scrollTop = current;
-      if (current !== target) raf = requestAnimationFrame(loop); else { raf = 0; queueSnap(); }
-    }
-    const go = () => { if (!raf) raf = requestAnimationFrame(loop); };
-
-    /* if something else scrolls (keyboard, arrows, anchors, drag), follow it */
-    scroller.addEventListener('scroll', () => {
-      if (selfSet) { selfSet = false; return; }
-      if (!raf) target = current = scroller.scrollTop;
-    }, { passive: true });
-
-    scroller.addEventListener('wheel', e => {
-      if (locked()) return;
-      e.preventDefault();
-      const unit = e.deltaMode === 1 ? 32 : 1;
-      const dy = Math.max(-SPEED.maxStep, Math.min(SPEED.maxStep, e.deltaY * unit));
-      target = clamp(target + dy * speedAt(target));
-      clearTimeout(snapTimer); go();
-    }, { passive: false });
-
-    let ty = 0, lastY = 0, lastT = 0, vel = 0, touching = false, dragged = false;
-    scroller.addEventListener('touchstart', e => {
-      if (locked() || !e.touches.length) return;
-      touching = true; dragged = false; vel = 0;
-      ty = lastY = e.touches[0].clientY; lastT = performance.now();
-      if (!raf) target = current = scroller.scrollTop;
-    }, { passive: true });
-    scroller.addEventListener('touchmove', e => {
-      if (!touching || locked() || !e.touches.length) return;
-      const y = e.touches[0].clientY;
-      if (!dragged && Math.abs(ty - y) < 6) return;
-      dragged = true;
-      if (e.cancelable) e.preventDefault();
-      const now = performance.now(), dy = lastY - y;
-      vel = dy / Math.max(8, now - lastT);
-      lastY = y; lastT = now;
-      target = clamp(target + dy * SPEED.touch * speedAt(target) * 1.6);
-      clearTimeout(snapTimer); go();
-    }, { passive: false });
-    const endTouch = () => {
-      if (!touching) return; touching = false;
-      if (dragged) { target = clamp(target + vel * 220 * speedAt(target)); go(); }
-    };
-    scroller.addEventListener('touchend', endTouch);
-    scroller.addEventListener('touchcancel', endTouch);
-
-    /* ceremony cards settle gently to the centre of the screen */
-    function queueSnap() {
-      clearTimeout(snapTimer);
-      snapTimer = setTimeout(() => {
-        if (locked()) return;
-        const sb = scroller.getBoundingClientRect(), vh = scroller.clientHeight;
-        let best = null;
-        $$('.ritual-card', cer).forEach(c => {
-          const r = c.getBoundingClientRect();
-          const ctr = r.top - sb.top + scroller.scrollTop + r.height / 2 - vh / 2;
-          const d = Math.abs(ctr - scroller.scrollTop);
-          if (d < vh * .32 && (!best || d < best.d)) best = { ctr, d };
-        });
-        if (best && best.d > 6) { target = clamp(best.ctr); go(); }
-      }, SPEED.snapIdleMs + 160);
-    }
-
-    /* "Jump to details" glides instead of jumping */
+  function initDrawerJump() {
     $('#drawerJump').addEventListener('click', e => {
       e.preventDefault();
-      const d = $('#details'), sb = scroller.getBoundingClientRect();
-      target = clamp(d.getBoundingClientRect().top - sb.top + scroller.scrollTop);
-      go();
+      scroller.scrollTo({ top: $('#details').offsetTop, behavior: 'smooth' });
     });
   }
-
 
 
   /* ========================================================================
@@ -1893,6 +1853,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
     ['.names span:first-child', null, 'शालिनी', 'Shalini'],
     ['.names span:last-child', null, 'अभिषेक', 'Abhishek'],
     ['#play > span:last-child', null, 'निमंत्रण देखें', 'Play Invitation'],
+    ['#skipText', null, 'वीडियो छोड़ें', 'Skip video'],
     ['.tap', null, 'खोलने के लिए छुएँ', 'TAP TO OPEN'],
     ['.gz-sub', null, 'विघ्नहर्ता · विघ्नों को हरने वाले', 'VIGHNAHARTA · REMOVER OF OBSTACLES'],
     ['.gz-skip', null, 'आगे बढ़ने के लिए छुएँ', 'TAP TO CONTINUE'],
@@ -1905,8 +1866,8 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
     ['.dateline', null, 'सोमवार, 18 जनवरी 2027', 'Monday, 18 January 2027'],
     ['.bg-kicker', null, 'वर · वधू', 'Var · Vadhu'],
     ['#bgHeading', null, 'वर और वधू', 'The Bride & Groom'],
-    ['.bg-member:first-child .bg-name', null, 'शालिनी', 'SHALINI'],
-    ['.bg-member:last-child .bg-name', null, 'अभिषेक', 'ABHISHEK'],
+    ['.bg-member:first-child .bg-name', null, 'अभिषेक', 'ABHISHEK'],
+    ['.bg-member:last-child .bg-name', null, 'शालिनी', 'SHALINI'],
     ['.bg-story', null, '“बड़ों के आशीर्वाद और हृदय की उष्मा के साथ, दो परिवार प्रेम, समर्पण और साथ के एक आजीवन सफ़र की शुरुआत के लिए एक हो रहे हैं।”', '“With blessings from our elders and warmth in our hearts, two families come together to begin a lifelong journey of love, devotion, and togetherness.”'],
     ['.invite .cap', null, 'अपने परिवारों के साथ', 'TOGETHER WITH THEIR FAMILIES'],
     ['.invite .nm', 0, 'शालिनी', 'Shalini'],
@@ -1978,7 +1939,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
   initBrideGroom();
   initPheras();
   initCeremonies();
-  initSmoothScroll();
+  initDrawerJump();
   initLanguage();
 
 })();
