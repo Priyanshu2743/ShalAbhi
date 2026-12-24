@@ -1651,7 +1651,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
     /* arrows, pills and cards scroll the vertical runway to that card */
     function goTo(i) {
       const target = (i + VOWS.length) % VOWS.length;
-      scroller.scrollTo({ top: runway.offsetTop + (target / (VOWS.length - 1)) * travel().scrollable, behavior: 'smooth' });
+      scroller.dispatchEvent(new CustomEvent('glide', { detail: runway.offsetTop + (target / (VOWS.length - 1)) * travel().scrollable }));
     }
 
     /* click-and-drag sideways also scrubs the vertical runway */
@@ -1821,14 +1821,137 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
 
 
   /* ========================================================================
-     SCROLLING: the phone's / browser's own scrolling is used (smoothest).
-     Only the drawer's "Jump to details" link needs help.
+     SCROLLING
+     Seven Pheras + Ceremonies: one swipe glides to the next phera / card.
+     A card taller than the screen first glides to show the rest of itself,
+     and only the following swipe moves on.
+     Everywhere else: the phone's own natural scrolling.
      ======================================================================== */
-  function initDrawerJump() {
-    $('#drawerJump').addEventListener('click', e => {
+  function initPagedScroll() {
+    const GLIDE_MS = 750;            // bigger = slower, softer glide
+    const SWIPE_PX = 24;             // finger travel that counts as a swipe
+    const runway = $('#pherasRunway'), cer = $('.ritual-timeline-section');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    let raf = 0, goal = null, idle = 0, touching = false, mouseDown = false, gesture = null;
+    const locked = () => scroller.classList.contains('scratch-locked') || !col.classList.contains('opened');
+    const topOf = el => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+
+    /* every resting position, measured fresh so it suits any screen or language */
+    function layout() {
+      const vh = scroller.clientHeight, stops = [], tall = [];
+      const run = runway.offsetHeight - vh;
+      for (let i = 0; i < 7; i++) stops.push(runway.offsetTop + run * i / 6);
+
+      const head = topOf(cer);
+      stops.push(head);                                    // "Order of Ceremonies" heading
+      $$('.ritual-card', cer).forEach((card, i) => {
+        const top = topOf(card), h = card.offsetHeight;
+        if (i === 0 && top + h <= head + vh - 8) return;   // already fully visible with the heading
+        if (h <= vh - 16) { stops.push(top - (vh - h) / 2); return; }
+        const a = top - 12, b = top + h - vh + 84;         // tall card: top first, then the rest
+        const parts = Math.max(1, Math.ceil((b - a) / (vh * .7)));
+        for (let k = 0; k <= parts; k++) stops.push(a + (b - a) * k / parts);
+        tall.push([a, b]);
+      });
+      stops.sort((x, y) => x - y);
+      return { vh, stops, tall, first: stops[0], last: stops[stops.length - 1] };
+    }
+
+    function stop() { cancelAnimationFrame(raf); raf = 0; goal = null; }
+    function glide(to) {
+      stop();
+      const from = scroller.scrollTop, t0 = performance.now();
+      goal = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, to));
+      const ms = calm.matches ? 1 : GLIDE_MS;
+      (function frame(now) {
+        const p = Math.min(1, Math.max(0, (now - t0) / ms));
+        const e = p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;   // ease in and out
+        scroller.scrollTop = from + (goal - from) * e;
+        if (p < 1) raf = requestAnimationFrame(frame); else { raf = 0; goal = null; }
+      })(t0);
+    }
+
+    /* where one swipe should land; null = leave it to normal scrolling */
+    function nextStop(dir) {
+      const { vh, stops, first, last } = layout();
+      const y = goal ?? scroller.scrollTop;
+      if (dir > 0) {
+        if (y < first - vh - 2 || y >= last - 4) return null;
+        return stops.find(s => s > y + 4) ?? null;
+      }
+      if (y > last + vh + 2 || y <= first + 4) return null;
+      return [...stops].reverse().find(s => s < y - 4) ?? null;
+    }
+
+    /* touch */
+    scroller.addEventListener('touchstart', e => {
+      touching = true; clearTimeout(idle);
+      gesture = e.touches.length === 1
+        ? { x: e.touches[0].clientX, y: e.touches[0].clientY, mode: null, done: false } : null;
+    }, { passive: true });
+    scroller.addEventListener('touchmove', e => {
+      if (!gesture || locked() || e.touches.length !== 1) return;
+      const dx = gesture.x - e.touches[0].clientX, dy = gesture.y - e.touches[0].clientY;
+      if (!gesture.mode) {
+        if (!dx && !dy) return;
+        const sideways = Math.abs(dx) > Math.abs(dy) && !!e.target.closest('.pheras');
+        const dir = Math.sign(sideways ? dx : dy);
+        if (dir && nextStop(dir) !== null) { gesture.mode = 'page'; gesture.sideways = sideways; }
+        else { gesture.mode = 'free'; stop(); }
+      }
+      if (gesture.mode !== 'page') return;
+      if (e.cancelable) e.preventDefault();
+      const d = gesture.sideways ? dx : dy;
+      if (!gesture.done && Math.abs(d) > SWIPE_PX) {
+        gesture.done = true;                               // one swipe = one step
+        const to = nextStop(Math.sign(d));
+        if (to !== null) glide(to);
+      }
+    }, { passive: false });
+    const endTouch = e => { if (!e.touches.length) { touching = false; gesture = null; queueSettle(); } };
+    scroller.addEventListener('touchend', endTouch);
+    scroller.addEventListener('touchcancel', endTouch);
+
+    /* mouse wheel / trackpad: one burst = one step */
+    let lastWheel = 0, lastSize = 0;
+    scroller.addEventListener('wheel', e => {
+      if (locked() || e.ctrlKey || !e.deltaY) return;
+      const now = performance.now(), size = Math.abs(e.deltaY);
+      const fresh = now - lastWheel > 180 || size > lastSize * 1.8;
+      lastWheel = now; lastSize = size;
+      if (raf) { e.preventDefault(); return; }
+      const to = nextStop(Math.sign(e.deltaY));
+      if (to === null) return;
       e.preventDefault();
-      scroller.scrollTo({ top: $('#details').offsetTop, behavior: 'smooth' });
+      if (fresh) glide(to);
+    }, { passive: false });
+
+    /* keyboard */
+    addEventListener('keydown', e => {
+      const dir = ['ArrowDown', 'PageDown'].includes(e.key) ? 1 : ['ArrowUp', 'PageUp'].includes(e.key) ? -1 : 0;
+      if (!dir || locked()) return;
+      const to = nextStop(dir);
+      if (to !== null) { e.preventDefault(); glide(to); }
     });
+
+    /* a fast fling that ends between two cards settles on the nearest one */
+    function queueSettle() {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        if (touching || mouseDown || raf || locked()) return;
+        const { stops, tall, first, last } = layout(), y = scroller.scrollTop;
+        if (y <= first || y >= last || tall.some(([a, b]) => y >= a && y <= b)) return;
+        const near = stops.reduce((m, s) => Math.abs(s - y) < Math.abs(m - y) ? s : m);
+        if (Math.abs(near - y) > 3) glide(near);
+      }, 180);
+    }
+    scroller.addEventListener('scroll', () => { if (!raf) queueSettle(); }, { passive: true });
+    scroller.addEventListener('mousedown', () => { mouseDown = true; stop(); });
+    addEventListener('mouseup', () => { if (mouseDown) { mouseDown = false; queueSettle(); } });
+
+    /* arrows, pills, vow cards and "Jump to details" use the same glide */
+    scroller.addEventListener('glide', e => glide(e.detail));
+    $('#drawerJump').addEventListener('click', e => { e.preventDefault(); glide($('#details').offsetTop); });
   }
 
 
@@ -1939,7 +2062,7 @@ html[lang="hi"] .ceremony-title, html[lang="hi"] .slide-title { line-height: 1.3
   initBrideGroom();
   initPheras();
   initCeremonies();
-  initDrawerJump();
+  initPagedScroll();
   initLanguage();
 
 })();
